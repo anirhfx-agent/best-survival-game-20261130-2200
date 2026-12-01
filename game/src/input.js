@@ -2,6 +2,7 @@
 // Keyboard + mouse, with a keyboard-only fallback for every action:
 //   WASD / arrows — move        E or Space (hold) — gather / chop / mine
 //   F — eat a berry             B — build campfire    N — build shelter
+//   G — feed the fire wood      T — craft a torch   U — upgrade to bonfire
 //   X or left click near a wolf — drive it off
 //   P or Esc — pause            R — restart           Enter — start
 // Clicking a resource within reach gathers it; HUD buttons are clickable too.
@@ -76,6 +77,9 @@ export function createInput(canvas) {
       eat: state.justPressed.has('f'),
       buildFire: state.justPressed.has('b'),
       buildShelter: state.justPressed.has('n'),
+      feedFire: state.justPressed.has('g'),
+      craftTorch: state.justPressed.has('t'),
+      upgradeFire: state.justPressed.has('u'),
       pause: state.justPressed.has('p') || state.justPressed.has('escape'),
       restart: state.justPressed.has('r'),
       start: state.justPressed.has('enter') || state.clicked,

@@ -43,6 +43,18 @@ export const CONFIG = {
   // Building costs
   campfireCost: { wood: 5, stone: 3 },
   shelterCost: { wood: 8, stone: 4 },
+  // A lit campfire burns fuel through the night; feed it with wood (G) or it
+  // goes dark and the wolves stop fearing its light.
+  campfireMaxFuel: 100,
+  campfireFuelDrainPerSec: 2.2, // a full campfire just lasts one whole night
+  feedFuelPerWood: 35,
+  // Bonfire upgrade (U, standing near a campfire): bigger light, more fuel.
+  bonfireCost: { wood: 4, stone: 2 },
+  bonfireLightRadius: 270,
+  bonfireMaxFuel: 150,
+  // Torch (T): a hand flame that lights the dark around the castaway.
+  torchCost: { wood: 2 },
+  torchLightRadius: 95,
   campfireLightRadius: 185,
   shelterRadius: 90,
 
@@ -55,9 +67,15 @@ export const CONFIG = {
   wolfFleeSec: 2.5,
   wolfAttackRange: 30,
   playerAttackRange: 64,
+  // The alpha prowls on the last night: bigger, faster, tougher, red-eyed.
+  alphaSpeed: 152,
+  alphaDamage: 18,
+  alphaHealth: 3,
+  alphaRadius: 20,
 
   // Counts placed on the island at the start of a run.
-  treeCount: 14,
+  treeCount: 12,
+  palmCount: 5,
   rockCount: 9,
   bushCount: 11,
 };

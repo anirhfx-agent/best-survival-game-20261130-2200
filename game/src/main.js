@@ -41,12 +41,12 @@ function nearestOf(list, x, y) {
 function applyShot(name) {
   const p = world.player;
   if (name === 'start') {
-    // Mid-morning, day 1: the castaway chops the nearest tree.
+    // Mid-morning, day 1: the castaway chops the nearest palm.
     world.cycleT = 20;
-    const tree = nearestOf(world.trees, p.x, p.y);
-    p.x = tree.x - 46;
-    p.y = tree.y + 30;
-    world.gather = { target: tree, progress: 0.55 };
+    const palm = nearestOf(world.palms, p.x, p.y);
+    p.x = palm.x - 40;
+    p.y = palm.y + 34;
+    world.gather = { target: palm, progress: 0.55 };
     p.wood = 2;
   } else if (name === 'gather') {
     // Pockets full, standing at the campfire spot, ready to build.
@@ -61,36 +61,38 @@ function applyShot(name) {
     world.message = 'Gathered enough — press B to build a campfire!';
     world.messageT = 99;
   } else if (name === 'fire') {
-    // Night 2: the campfire burns, a wolf circles just outside its light.
+    // Night 2: the bonfire burns, embers rising, a wolf circles its light.
     world.day = 2;
     world.cycleT = CONFIG.dayLength + 12;
     world.nightSpawned = true;
     p.wood = 4;
     p.stone = 2;
     p.berries = 5;
+    p.torch = true;
     p.health = 86;
     p.hunger = 64;
-    world.fires.push({ x: p.x + 60, y: p.y + 40, lit: true });
+    world.fires.push({ x: p.x + 60, y: p.y + 40, lit: true, fuel: CONFIG.bonfireMaxFuel, big: true });
     p.x += 10;
     p.y += 30;
-    world.wolves.push({ x: p.x + 250, y: p.y - 60, health: 2, attackT: 0, fleeT: 0, phase: 1.2 });
-    world.message = 'Night 2 — the fire keeps the wolves at bay.';
+    world.wolves.push({ x: p.x + 250, y: p.y - 60, health: 2, attackT: 0, fleeT: 0, phase: 1.2, alpha: false });
+    world.message = 'Night 2 — the bonfire keeps the wolves at bay.';
     world.messageT = 99;
   } else if (name === 'night') {
-    // Deep night, day 2: fire lit, two wolves closing in, HUD close-up.
-    world.day = 2;
+    // Deep night, day 3: bonfire lit, the ALPHA closes in with the pack.
+    world.day = 3;
     world.cycleT = CONFIG.dayLength + 26;
     world.nightSpawned = true;
     p.wood = 3;
     p.stone = 1;
     p.berries = 2;
+    p.torch = true;
     p.health = 62;
     p.hunger = 38;
-    world.fires.push({ x: p.x + 56, y: p.y + 36, lit: true });
+    world.fires.push({ x: p.x + 56, y: p.y + 36, lit: true, fuel: 90, big: true });
     world.shelters.push({ x: p.x - 150, y: p.y + 70 });
-    world.wolves.push({ x: p.x + 210, y: p.y - 90, health: 2, attackT: 0, fleeT: 0, phase: 0.4 });
-    world.wolves.push({ x: p.x - 190, y: p.y - 130, health: 1, attackT: 0, fleeT: 0, phase: 2.1 });
-    world.message = 'Night 2 — hold the line until dawn.';
+    world.wolves.push({ x: p.x + 210, y: p.y - 90, health: 3, attackT: 0, fleeT: 0, phase: 0.4, alpha: true });
+    world.wolves.push({ x: p.x - 190, y: p.y - 130, health: 1, attackT: 0, fleeT: 0, phase: 2.1, alpha: false });
+    world.message = 'Night 3 — the ALPHA leads the pack. Hold the line until dawn.';
     world.messageT = 99;
     zoom = 1.45;
   }
@@ -137,6 +139,9 @@ function frame(now) {
         eat: pressed.eat,
         buildFire: pressed.buildFire,
         buildShelter: pressed.buildShelter,
+        feedFire: pressed.feedFire,
+        craftTorch: pressed.craftTorch,
+        upgradeFire: pressed.upgradeFire,
       });
       if (pressed.restart) {
         world = createWorld(seed);

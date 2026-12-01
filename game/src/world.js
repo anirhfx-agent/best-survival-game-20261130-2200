@@ -27,12 +27,19 @@ function farEnough(p, others, minDist) {
 export function createWorld(seed) {
   const rng = mulberry32(seed);
   const trees = [];
+  const palms = [];
   const rocks = [];
   const bushes = [];
   for (let i = 0; i < CONFIG.treeCount; i++) {
     const p = islandPoint(rng);
     if (!farEnough(p, trees, 70)) continue;
     trees.push({ x: p.x, y: p.y, hits: CONFIG.treeHits, maxHits: CONFIG.treeHits, kind: 'tree', size: range(rng, 26, 38) });
+  }
+  // Coconut palms grow near the beach: chop one for wood and a coconut to eat.
+  for (let i = 0; i < CONFIG.palmCount; i++) {
+    const p = islandPoint(rng);
+    if (!farEnough(p, palms, 90) || !farEnough(p, trees, 60)) continue;
+    palms.push({ x: p.x, y: p.y, hits: CONFIG.treeHits, maxHits: CONFIG.treeHits, kind: 'palm', size: range(rng, 24, 30), lean: range(rng, -0.3, 0.3) });
   }
   for (let i = 0; i < CONFIG.rockCount; i++) {
     const p = islandPoint(rng);
@@ -57,16 +64,20 @@ export function createWorld(seed) {
       wood: 0,
       stone: 0,
       berries: 0,
+      torch: false,
       facing: 1,
       moving: false,
       attackCooldown: 0,
+      swingT: 0, // axe-swing animation timer while gathering
     },
     trees,
+    palms,
     rocks,
     bushes,
     wolves: [],
     fires: [],
     shelters: [],
+    particles: [], // visual only: {x,y,vx,vy,life,maxLife,kind,size}
     gather: null, // { target, progress } while the player works a resource
     result: null, // 'won' | 'lost' | null
     resultReason: '',
@@ -120,6 +131,7 @@ function nearestResource(world) {
     }
   };
   consider(world.trees);
+  consider(world.palms);
   consider(world.rocks);
   consider(world.bushes);
   return best;
@@ -144,8 +156,44 @@ function nearShelter(world) {
   return world.shelters.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < CONFIG.shelterRadius);
 }
 
+function fireRadius(f) {
+  return f.big ? CONFIG.bonfireLightRadius : CONFIG.campfireLightRadius;
+}
+
 function fireNear(world, x, y) {
-  return world.fires.some((f) => Math.hypot(f.x - x, f.y - y) < CONFIG.campfireLightRadius);
+  return world.fires.some((f) => f.lit && Math.hypot(f.x - x, f.y - y) < fireRadius(f));
+}
+
+function nearestFire(world, x, y) {
+  let best = null;
+  let bestD = Infinity;
+  for (const f of world.fires) {
+    if (!f.lit) continue;
+    const d = Math.hypot(f.x - x, f.y - y);
+    if (d < bestD) {
+      bestD = d;
+      best = f;
+    }
+  }
+  return best;
+}
+
+// Visual-only burst: leaves, stone chips, berry sparkles, embers.
+export function burst(world, x, y, kind, n = 8) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 20 + Math.random() * 55;
+    world.particles.push({
+      x, y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp - (kind === 'ember' ? 40 : 10),
+      life: 0,
+      maxLife: 0.5 + Math.random() * 0.6,
+      kind,
+      size: 2 + Math.random() * 3,
+    });
+  }
+  if (world.particles.length > 220) world.particles.splice(0, world.particles.length - 220);
 }
 
 function spawnWolves(world) {
@@ -161,9 +209,25 @@ function spawnWolves(world) {
       attackT: 0,
       fleeT: 0,
       phase: rng() * Math.PI * 2,
+      alpha: false,
     });
   }
-  say(world, `Night ${world.day} — wolves prowl the dark. Stay near the fire!`);
+  // On the last night the pack brings its alpha: bigger, faster, tougher.
+  if (world.day >= CONFIG.winNights) {
+    const angle = rng() * Math.PI * 2;
+    world.wolves.push({
+      x: CONFIG.islandCX + Math.cos(angle) * (CONFIG.islandRX - 60),
+      y: CONFIG.islandCY + Math.sin(angle) * (CONFIG.islandRY - 60),
+      health: CONFIG.alphaHealth,
+      attackT: 0,
+      fleeT: 0,
+      phase: rng() * Math.PI * 2,
+      alpha: true,
+    });
+    say(world, `Night ${world.day} — the ALPHA leads the pack. Keep the fire fed!`);
+  } else {
+    say(world, `Night ${world.day} — wolves prowl the dark. Stay near the fire!`);
+  }
 }
 
 function finishGather(world, target) {
@@ -172,18 +236,30 @@ function finishGather(world, target) {
     p.wood += CONFIG.treeWood;
     target.hits -= 1;
     world.stats.gathered += CONFIG.treeWood;
+    burst(world, target.x, target.y - 10, 'leaf', 10);
     say(world, `Chopped wood +${CONFIG.treeWood}`);
     if (target.hits <= 0) say(world, 'The tree is down. It will regrow by dawn.');
+  } else if (target.kind === 'palm') {
+    p.wood += CONFIG.treeWood;
+    p.berries += 1; // a coconut drops with the fronds — food from the same chop
+    target.hits -= 1;
+    world.stats.gathered += CONFIG.treeWood;
+    burst(world, target.x, target.y - 20, 'leaf', 10);
+    burst(world, target.x, target.y, 'spark', 5);
+    say(world, `Chopped wood +${CONFIG.treeWood} and a coconut! (+1 food)`);
+    if (target.hits <= 0) say(world, 'The palm is down. It will regrow by dawn.');
   } else if (target.kind === 'rock') {
     p.stone += CONFIG.rockStone;
     target.hits -= 1;
     world.stats.gathered += CONFIG.rockStone;
+    burst(world, target.x, target.y - 6, 'chip', 10);
     say(world, `Mined stone +${CONFIG.rockStone}`);
   } else if (target.kind === 'bush') {
     p.berries += CONFIG.bushBerries;
     target.ready = false;
     target.regrowT = CONFIG.bushRegrowSec;
     world.stats.gathered += CONFIG.bushBerries;
+    burst(world, target.x, target.y, 'spark', 8);
     say(world, `Picked berries +${CONFIG.bushBerries} — press F to eat`);
   }
 }
@@ -217,9 +293,80 @@ export function tryBuildCampfire(world) {
   }
   p.wood -= c.wood;
   p.stone -= c.stone;
-  world.fires.push({ x: p.x + 44 * p.facing, y: p.y + 26, lit: true });
+  world.fires.push({ x: p.x + 44 * p.facing, y: p.y + 26, lit: true, fuel: CONFIG.campfireMaxFuel, big: false });
   world.stats.built += 1;
-  say(world, 'Campfire built! Its light keeps wolves away.');
+  say(world, 'Campfire built! Its light keeps wolves away. Feed it with wood (G).');
+  return true;
+}
+
+export function tryFeedFire(world) {
+  const p = world.player;
+  const f = nearestFire(world, p.x, p.y) || world.fires.find((ff) => Math.hypot(ff.x - p.x, ff.y - p.y) < 120);
+  if (!f) {
+    say(world, 'No campfire nearby — build one first (B).');
+    return false;
+  }
+  if (p.wood <= 0) {
+    say(world, 'No wood to feed the fire — chop a tree first.');
+    return false;
+  }
+  const maxFuel = f.big ? CONFIG.bonfireMaxFuel : CONFIG.campfireMaxFuel;
+  if (f.fuel >= maxFuel) {
+    say(world, 'The fire is already burning bright.');
+    return false;
+  }
+  p.wood -= 1;
+  f.fuel = Math.min(maxFuel, f.fuel + CONFIG.feedFuelPerWood);
+  if (!f.lit) {
+    f.lit = true;
+    say(world, 'You rekindle the campfire — the light pushes the dark back!');
+  } else {
+    say(world, `Fed the fire (+${CONFIG.feedFuelPerWood} fuel)`);
+  }
+  burst(world, f.x, f.y - 10, 'ember', 6);
+  return true;
+}
+
+export function tryUpgradeFire(world) {
+  const p = world.player;
+  const c = CONFIG.bonfireCost;
+  const f = world.fires.find((ff) => Math.hypot(ff.x - p.x, ff.y - p.y) < 120);
+  if (!f) {
+    say(world, 'Stand near a campfire to upgrade it (U).');
+    return false;
+  }
+  if (f.big) {
+    say(world, 'This is already a bonfire.');
+    return false;
+  }
+  if (p.wood < c.wood || p.stone < c.stone) {
+    say(world, `Bonfire needs ${c.wood} wood + ${c.stone} stone (you have ${p.wood} / ${p.stone}).`);
+    return false;
+  }
+  p.wood -= c.wood;
+  p.stone -= c.stone;
+  f.big = true;
+  f.fuel = CONFIG.bonfireMaxFuel;
+  f.lit = true;
+  world.stats.built += 1;
+  burst(world, f.x, f.y - 10, 'ember', 14);
+  say(world, 'Bonfire! A bigger blaze, a wider ring of light.');
+  return true;
+}
+
+export function tryCraftTorch(world) {
+  const p = world.player;
+  if (p.torch) {
+    say(world, 'You already carry a torch.');
+    return false;
+  }
+  if (p.wood < CONFIG.torchCost.wood) {
+    say(world, `A torch needs ${CONFIG.torchCost.wood} wood (you have ${p.wood}).`);
+    return false;
+  }
+  p.wood -= CONFIG.torchCost.wood;
+  p.torch = true;
+  say(world, 'Torch lit! It lights your steps at night.');
   return true;
 }
 
@@ -276,6 +423,8 @@ export function updateWorld(world, dt, input) {
     world.nightSpawned = false;
     world.stats.nightsSurvived = world.day - 1;
     for (const t of world.trees) t.hits = t.maxHits; // the island regrows at dawn
+    for (const t of world.palms) t.hits = t.maxHits;
+    world.wolves = []; // dawn breaks — the pack melts back into the forest
     if (world.day > CONFIG.winNights) {
       world.result = 'won';
       world.resultReason = `You survived ${CONFIG.winNights} nights on Emberfall Isle. A rescue sail appears on the horizon!`;
@@ -287,6 +436,41 @@ export function updateWorld(world, dt, input) {
     world.nightSpawned = true;
     spawnWolves(world);
   }
+
+  // --- campfire fuel: a fire burns down through the night ---
+  for (const f of world.fires) {
+    if (f.lit && isNight(world)) {
+      f.fuel -= CONFIG.campfireFuelDrainPerSec * dt;
+      if (f.fuel <= 0) {
+        f.fuel = 0;
+        f.lit = false;
+        say(world, 'The campfire has gone out! Feed it wood (G) to relight it.');
+      }
+    }
+    // Embers drift up from every lit fire.
+    if (f.lit && Math.random() < dt * 14) {
+      world.particles.push({
+        x: f.x + (Math.random() - 0.5) * 14,
+        y: f.y - 8,
+        vx: (Math.random() - 0.5) * 12,
+        vy: -30 - Math.random() * 30,
+        life: 0,
+        maxLife: 0.8 + Math.random() * 0.7,
+        kind: 'ember',
+        size: 2 + Math.random() * 2.5,
+      });
+    }
+  }
+
+  // --- particles drift and fade (visual only) ---
+  for (const pt of world.particles) {
+    pt.life += dt;
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    if (pt.kind === 'leaf') pt.vy += 30 * dt;
+    if (pt.kind === 'ember') pt.vx += Math.sin(world.time * 6 + pt.x) * 6 * dt;
+  }
+  world.particles = world.particles.filter((pt) => pt.life < pt.maxLife);
 
   // --- hunger and health ---
   const drain = CONFIG.hungerDrainPerSec * (nearShelter(world) ? 0.5 : 1);
@@ -320,7 +504,11 @@ export function updateWorld(world, dt, input) {
   if (input.eat) tryEat(world);
   if (input.buildFire) tryBuildCampfire(world);
   if (input.buildShelter) tryBuildShelter(world);
+  if (input.feedFire) tryFeedFire(world);
+  if (input.craftTorch) tryCraftTorch(world);
+  if (input.upgradeFire) tryUpgradeFire(world);
   if (input.attack) playerAttack(world);
+  if (p.swingT > 0) p.swingT -= dt;
 
   // --- gathering: hold interact near a resource ---
   const target = nearestResource(world);
@@ -329,6 +517,7 @@ export function updateWorld(world, dt, input) {
       world.gather = { target, progress: 0 };
     }
     world.gather.progress += dt / CONFIG.gatherTimeSec;
+    p.swingT = 0.3; // the axe keeps swinging while the player works
     if (world.gather.progress >= 1) {
       finishGather(world, target);
       world.gather = null;
@@ -357,38 +546,41 @@ export function updateWorld(world, dt, input) {
     const dist = Math.hypot(dxp, dyp) || 1;
     let dirX = dxp / dist;
     let dirY = dyp / dist;
+    const speed = w.alpha ? CONFIG.alphaSpeed : CONFIG.wolfSpeed;
     if (w.fleeT > 0) {
       dirX = -dirX;
       dirY = -dirY;
     } else if (fireNear(world, w.x, w.y)) {
       // Circle the firelight instead of stepping into it.
-      const f = world.fires[0];
+      const f = nearestFire(world, w.x, w.y);
       const fx = w.x - f.x;
       const fy = w.y - f.y;
       const fl = Math.hypot(fx, fy) || 1;
       dirX = -fy / fl;
       dirY = fx / fl;
-      if (fl < CONFIG.campfireLightRadius + 30) {
+      const radius = fireRadius(f);
+      if (fl < radius + 30) {
         dirX += (fx / fl) * 0.6;
         dirY += (fy / fl) * 0.6;
       }
     }
-    const speed = w.fleeT > 0 ? CONFIG.wolfSpeed * 1.35 : CONFIG.wolfSpeed;
-    w.x += dirX * speed * dt;
-    w.y += dirY * speed * dt;
+    const moveSpeed = w.fleeT > 0 ? speed * 1.35 : speed;
+    w.x += dirX * moveSpeed * dt;
+    w.y += dirY * moveSpeed * dt;
     // Wolves stay on the island.
     const ex = (w.x - CONFIG.islandCX) / (CONFIG.islandRX - 20);
     const ey = (w.y - CONFIG.islandCY) / (CONFIG.islandRY - 20);
     if (ex * ex + ey * ey > 1) {
-      w.x -= dirX * speed * dt;
-      w.y -= dirY * speed * dt;
+      w.x -= dirX * moveSpeed * dt;
+      w.y -= dirY * moveSpeed * dt;
     }
     if (dist < CONFIG.wolfAttackRange && w.attackT <= 0 && w.fleeT <= 0) {
       w.attackT = CONFIG.wolfAttackCooldownSec;
-      p.health -= CONFIG.wolfDamage;
+      const dmg = w.alpha ? CONFIG.alphaDamage : CONFIG.wolfDamage;
+      p.health -= dmg;
       p.x += (dxp / dist) * 26;
       p.y += (dyp / dist) * 26;
-      say(world, `A wolf bites you! (-${CONFIG.wolfDamage} health)`);
+      say(world, w.alpha ? `The ALPHA bites you! (-${dmg} health)` : `A wolf bites you! (-${dmg} health)`);
     }
   }
 
